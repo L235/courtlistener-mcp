@@ -1,0 +1,278 @@
+"""FastMCP server for CourtListener API."""
+
+from typing import Any
+
+import httpx
+from fastmcp import FastMCP
+
+from .config import get_settings
+
+
+def create_server() -> FastMCP:
+    """Create and configure the FastMCP server."""
+    settings = get_settings()
+
+    mcp = FastMCP(name=settings.mcp_server_name)
+
+    # Create HTTP client with authentication
+    client = httpx.AsyncClient(
+        base_url=settings.courtlistener_base_url,
+        headers=settings.auth_header,
+        timeout=30.0,
+    )
+
+    @mcp.tool()
+    async def search(
+        q: str | None = None,
+        type: str | None = None,
+        court: str | None = None,
+        filed_after: str | None = None,
+        filed_before: str | None = None,
+        page: int = 1,
+    ) -> dict[str, Any]:
+        """
+        Universal search across CourtListener data.
+
+        Args:
+            q: Search query string
+            type: Type of record to search (o=opinions, r=recap/dockets, oa=oral arguments, p=people)
+            court: Court ID to filter by (e.g., 'scotus', 'ca9')
+            filed_after: Filter results filed after this date (YYYY-MM-DD)
+            filed_before: Filter results filed before this date (YYYY-MM-DD)
+            page: Page number for pagination
+        """
+        params = {"page": page}
+        if q:
+            params["q"] = q
+        if type:
+            params["type"] = type
+        if court:
+            params["court"] = court
+        if filed_after:
+            params["filed_after"] = filed_after
+        if filed_before:
+            params["filed_before"] = filed_before
+
+        response = await client.get("/search/", params=params)
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def list_dockets(
+        court: str | None = None,
+        case_name: str | None = None,
+        docket_number: str | None = None,
+        page: int = 1,
+    ) -> dict[str, Any]:
+        """
+        List and search case dockets.
+
+        Args:
+            court: Court ID to filter by
+            case_name: Filter by case name (partial match)
+            docket_number: Filter by docket number
+            page: Page number for pagination
+        """
+        params = {"page": page}
+        if court:
+            params["court"] = court
+        if case_name:
+            params["case_name__icontains"] = case_name
+        if docket_number:
+            params["docket_number"] = docket_number
+
+        response = await client.get("/dockets/", params=params)
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def get_docket(id: int) -> dict[str, Any]:
+        """
+        Get a specific docket by ID.
+
+        Args:
+            id: The docket ID
+        """
+        response = await client.get(f"/dockets/{id}/")
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def list_opinions(
+        cluster: int | None = None,
+        court: str | None = None,
+        judge: str | None = None,
+        page: int = 1,
+    ) -> dict[str, Any]:
+        """
+        List and search legal opinions.
+
+        Args:
+            cluster: Filter by opinion cluster ID
+            court: Court ID to filter by
+            judge: Filter by judge name
+            page: Page number for pagination
+        """
+        params = {"page": page}
+        if cluster:
+            params["cluster"] = cluster
+        if court:
+            params["cluster__docket__court"] = court
+        if judge:
+            params["author__name_full__icontains"] = judge
+
+        response = await client.get("/opinions/", params=params)
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def get_opinion(id: int) -> dict[str, Any]:
+        """
+        Get a specific opinion by ID.
+
+        Args:
+            id: The opinion ID
+        """
+        response = await client.get(f"/opinions/{id}/")
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def list_courts(page: int = 1) -> dict[str, Any]:
+        """
+        List all courts.
+
+        Args:
+            page: Page number for pagination
+        """
+        response = await client.get("/courts/", params={"page": page})
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def get_court(id: str) -> dict[str, Any]:
+        """
+        Get court details by ID.
+
+        Args:
+            id: The court ID (e.g., 'scotus', 'ca9', 'nysd')
+        """
+        response = await client.get(f"/courts/{id}/")
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def list_people(
+        name: str | None = None,
+        court: str | None = None,
+        position_type: str | None = None,
+        page: int = 1,
+    ) -> dict[str, Any]:
+        """
+        List and search judges and legal professionals.
+
+        Args:
+            name: Filter by name (partial match)
+            court: Filter by court ID
+            position_type: Filter by position type (e.g., 'jud' for judge)
+            page: Page number for pagination
+        """
+        params = {"page": page}
+        if name:
+            params["name_full__icontains"] = name
+        if court:
+            params["positions__court"] = court
+        if position_type:
+            params["positions__position_type"] = position_type
+
+        response = await client.get("/people/", params=params)
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def get_person(id: int) -> dict[str, Any]:
+        """
+        Get person details by ID.
+
+        Args:
+            id: The person ID
+        """
+        response = await client.get(f"/people/{id}/")
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def list_clusters(
+        court: str | None = None,
+        judge: str | None = None,
+        citation: str | None = None,
+        page: int = 1,
+    ) -> dict[str, Any]:
+        """
+        List opinion clusters (groups of related opinions).
+
+        Args:
+            court: Filter by court ID
+            judge: Filter by judge name
+            citation: Filter by citation string
+            page: Page number for pagination
+        """
+        params = {"page": page}
+        if court:
+            params["docket__court"] = court
+        if judge:
+            params["judges__icontains"] = judge
+        if citation:
+            params["citation"] = citation
+
+        response = await client.get("/clusters/", params=params)
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def get_cluster(id: int) -> dict[str, Any]:
+        """
+        Get opinion cluster details by ID.
+
+        Args:
+            id: The cluster ID
+        """
+        response = await client.get(f"/clusters/{id}/")
+        response.raise_for_status()
+        return response.json()
+
+    @mcp.tool()
+    async def citation_lookup(citation: str) -> dict[str, Any]:
+        """
+        Look up and normalize a legal citation.
+
+        Args:
+            citation: The citation string to look up (e.g., '410 U.S. 113', '347 U.S. 483')
+        """
+        response = await client.get("/citation-lookup/", params={"citation": citation})
+        response.raise_for_status()
+        return response.json()
+
+    return mcp
+
+
+# Global server instance - lazy initialization
+_mcp: FastMCP | None = None
+
+
+def get_mcp() -> FastMCP:
+    """Get or create the MCP server instance."""
+    global _mcp
+    if _mcp is None:
+        _mcp = create_server()
+    return _mcp
+
+
+def main() -> None:
+    """Entry point for the MCP server."""
+    mcp = get_mcp()
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()
