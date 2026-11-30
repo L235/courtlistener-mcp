@@ -85,9 +85,10 @@ can spend your CourtListener rate limit, so generate it with
 `openssl rand -hex 32` and treat the URL as a credential. The server keeps
 the secret out of its logs (no access log, no startup URL line).
 
-`railway.json` sets the start command and health check. On the Railway
-service, set `COURTLISTENER_API_TOKEN`, `MCP_SECRET` and `MCP_TRANSPORT=http`
-(Railway supplies `PORT`), generate a domain, then add
+`railway.json` builds from the `Dockerfile` (which sets `MCP_TRANSPORT=http`) and
+configures the health check. On the Railway
+service, set `COURTLISTENER_API_TOKEN` and `MCP_SECRET` (Railway supplies
+`PORT`), generate a domain, then add
 `https://<domain>/<MCP_SECRET>/mcp` as a remote MCP server / custom connector.
 
 ## Available Tools
