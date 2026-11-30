@@ -1,5 +1,7 @@
 """Configuration settings for CourtListener MCP server."""
 
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +22,18 @@ class Settings(BaseSettings):
 
     mcp_server_name: str = "courtlistener"
     """Name for the MCP server. Defaults to 'courtlistener'."""
+
+    mcp_transport: Literal["stdio", "http"] = "stdio"
+    """'stdio' for local clients; 'http' to serve over the network."""
+
+    mcp_secret: str | None = None
+    """HTTP only: the endpoint is /<MCP_SECRET>/mcp. Required for 'http'."""
+
+    host: str = "0.0.0.0"
+    """HTTP only: bind address."""
+
+    port: int = 8000
+    """HTTP only: listen port (Railway sets PORT)."""
 
     @property
     def openapi_spec_url(self) -> str:
