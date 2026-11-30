@@ -1,9 +1,13 @@
 """FastMCP server for CourtListener API."""
 
+import re
+import sys
 from typing import Any
 
 import httpx
 from fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
 
 from .config import get_settings
 
@@ -242,16 +246,21 @@ def create_server() -> FastMCP:
         return response.json()
 
     @mcp.tool()
-    async def citation_lookup(citation: str) -> dict[str, Any]:
+    async def citation_lookup(citation: str) -> list[dict[str, Any]]:
         """
         Look up and normalize a legal citation.
 
         Args:
             citation: The citation string to look up (e.g., '410 U.S. 113', '347 U.S. 483')
         """
-        response = await client.get("/citation-lookup/", params={"citation": citation})
+        # The API only accepts POST, with the citation(s) in a "text" form field.
+        response = await client.post("/citation-lookup/", data={"text": citation})
         response.raise_for_status()
         return response.json()
+
+    @mcp.custom_route("/health", methods=["GET"])
+    async def health(_: Request) -> PlainTextResponse:
+        return PlainTextResponse("ok")
 
     return mcp
 
@@ -268,10 +277,31 @@ def get_mcp() -> FastMCP:
     return _mcp
 
 
+def run_http() -> None:
+    """Serve over streamable HTTP at /<MCP_SECRET>/mcp (e.g. on Railway).
+
+    The secret path is the only access control, so it must be long and
+    random, and it must never be logged: uvicorn's access log and FastMCP's
+    startup line (which prints the full path) are both bypassed here.
+    """
+    import uvicorn
+
+    settings = get_settings()
+    secret = settings.mcp_secret or ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", secret):
+        sys.exit("MCP_SECRET must be set: at least 32 URL-safe characters (openssl rand -hex 32)")
+
+    # Stateless: no in-memory sessions, so restarts and sleeping lose nothing.
+    app = get_mcp().http_app(path=f"/{secret}/mcp", stateless_http=True)
+    uvicorn.run(app, host=settings.host, port=settings.port, access_log=False, lifespan="on")
+
+
 def main() -> None:
-    """Entry point for the MCP server."""
-    mcp = get_mcp()
-    mcp.run()
+    """Entry point: stdio by default, HTTP when MCP_TRANSPORT=http."""
+    if get_settings().mcp_transport == "http":
+        run_http()
+    else:
+        get_mcp().run()
 
 
 if __name__ == "__main__":

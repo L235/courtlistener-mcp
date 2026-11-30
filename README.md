@@ -45,6 +45,9 @@ uv pip install -e ".[dev]"
 | `COURTLISTENER_API_TOKEN` | Yes | - | Your CourtListener API token |
 | `COURTLISTENER_BASE_URL` | No | `https://www.courtlistener.com/api/rest/v4` | API base URL |
 | `MCP_SERVER_NAME` | No | `courtlistener` | Server name for MCP |
+| `MCP_TRANSPORT` | No | `stdio` | `stdio` for local clients, `http` to serve over the network |
+| `MCP_SECRET` | With `http` | - | Endpoint is `/<MCP_SECRET>/mcp`; at least 32 URL-safe characters |
+| `HOST` / `PORT` | No | `0.0.0.0` / `8000` | HTTP bind address and port |
 
 ### Getting an API Token
 
@@ -72,6 +75,20 @@ Add this to your Claude Desktop configuration file:
   }
 }
 ```
+
+## Remote Hosting (Railway)
+
+With `MCP_TRANSPORT=http` the server speaks streamable HTTP (stateless) at
+`/<MCP_SECRET>/mcp`, plus an unauthenticated `GET /health`. Every other path
+returns 404. The secret path is the only access control: anyone with the URL
+can spend your CourtListener rate limit, so generate it with
+`openssl rand -hex 32` and treat the URL as a credential. The server keeps
+the secret out of its logs (no access log, no startup URL line).
+
+`railway.json` sets the start command and health check. On the Railway
+service, set `COURTLISTENER_API_TOKEN`, `MCP_SECRET` and `MCP_TRANSPORT=http`
+(Railway supplies `PORT`), generate a domain, then add
+`https://<domain>/<MCP_SECRET>/mcp` as a remote MCP server / custom connector.
 
 ## Available Tools
 

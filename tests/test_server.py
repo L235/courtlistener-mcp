@@ -29,8 +29,8 @@ async def test_expected_tools_registered(mock_env):
     server = create_server()
 
     # Get registered tool names
-    tools = await server.get_tools()
-    tool_names = set(tools.keys())
+    tools = await server.list_tools()
+    tool_names = {tool.name for tool in tools}
 
     # Expected tools
     expected_tools = [
@@ -81,3 +81,45 @@ def test_config_custom_values():
         assert settings.courtlistener_api_token == "custom-token"
         assert settings.courtlistener_base_url == "https://custom.example.com/api"
         assert settings.mcp_server_name == "custom-server"
+
+
+SECRET = "s" * 40
+INIT = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"},
+    },
+}
+MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
+
+
+def test_http_routes_only_expose_secret_path(mock_env):
+    """Health is public; the MCP endpoint answers only under the secret path."""
+    from starlette.testclient import TestClient
+
+    from courtlistener_mcp.server import create_server
+
+    app = create_server().http_app(path=f"/{SECRET}/mcp", stateless_http=True)
+    with TestClient(app) as client:
+        assert client.get("/health").text == "ok"
+        assert client.post("/mcp", json=INIT, headers=MCP_HEADERS).status_code == 404
+        response = client.post(f"/{SECRET}/mcp", json=INIT, headers=MCP_HEADERS)
+        assert response.status_code == 200
+        assert "courtlistener" in response.text
+
+
+@pytest.mark.parametrize("secret", [None, "short", "x" * 31, "has/slash" + "x" * 32])
+def test_http_mode_rejects_weak_secret(mock_env, secret):
+    """HTTP mode refuses to start without a long URL-safe secret."""
+    from courtlistener_mcp import server
+
+    env = {"MCP_TRANSPORT": "http"}
+    if secret is not None:
+        env["MCP_SECRET"] = secret
+    with patch.dict(os.environ, env), pytest.raises(SystemExit) as exc:
+        server.main()
+    assert "MCP_SECRET" in str(exc.value)
