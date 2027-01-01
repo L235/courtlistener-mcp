@@ -91,6 +91,13 @@ service, set `COURTLISTENER_API_TOKEN` and `MCP_SECRET` (Railway supplies
 `PORT`), generate a domain, then add
 `https://<domain>/<MCP_SECRET>/mcp` as a remote MCP server / custom connector.
 
+In HTTP mode every log line is one JSON object on stdout (`jsonlog.py`), which
+Railway reads: `level` sets the colour and level filter, the other keys are
+filters. `@event:mcp_tool` is one line per tool call with `tool`, `ms` and
+`outcome`: `ok`, `refused` (CourtListener answered 4xx, at warn) or `failed`
+(at error). Tool arguments and results are not logged, and the secret and API
+token are masked if they ever reach a line.
+
 ## Available Tools
 
 | Tool | Description |
