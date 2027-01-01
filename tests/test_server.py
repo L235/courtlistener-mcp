@@ -123,3 +123,35 @@ def test_http_mode_rejects_weak_secret(mock_env, secret):
     with patch.dict(os.environ, env), pytest.raises(SystemExit) as exc:
         server.main()
     assert "MCP_SECRET" in str(exc.value)
+
+
+def test_tool_calls_are_logged_as_json_without_arguments(mock_env):
+    """Each tool call logs one JSON line with its name, time and outcome; a 404 from CourtListener is a warning."""
+    import io
+    import json
+
+    import httpx
+    from starlette.testclient import TestClient
+
+    from courtlistener_mcp import jsonlog, server
+    from courtlistener_mcp.server import create_server
+
+    def courtlistener(request):
+        return httpx.Response(404 if "/dockets/" in request.url.path else 200, json={"results": []})
+
+    buf = io.StringIO()
+    jsonlog.setup(stream=buf, secrets=[SECRET])
+    server.quiet_fastmcp_tool_errors()
+    real_client = httpx.AsyncClient
+    with patch("httpx.AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(courtlistener), **kw)):
+        app = create_server().http_app(path=f"/{SECRET}/mcp", stateless_http=True)
+    with TestClient(app) as client:
+        for name, args in [("search", {"q": "private words"}), ("get_docket", {"id": 7})]:
+            call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}}
+            client.post(f"/{SECRET}/mcp", json=call, headers=MCP_HEADERS)
+    lines = [json.loads(line) for line in buf.getvalue().splitlines()]
+    tools = [line for line in lines if line.get("event") == "mcp_tool"]
+    assert [(t["level"], t["tool"], t["outcome"]) for t in tools] == [("info", "search", "ok"), ("warn", "get_docket", "refused")]
+    assert tools[1]["http_status"] == 404 and isinstance(tools[0]["ms"], int)
+    assert "private words" not in buf.getvalue() and SECRET not in buf.getvalue()
+    assert not [line for line in lines if line["level"] == "error"]  # FastMCP's own copy is dropped

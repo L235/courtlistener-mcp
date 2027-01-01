@@ -1,15 +1,44 @@
 """FastMCP server for CourtListener API."""
 
+import logging
 import re
 import sys
+import time
 from typing import Any
 
 import httpx
 from fastmcp import FastMCP
+from fastmcp.server.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
+from . import jsonlog
 from .config import get_settings
+
+log = logging.getLogger("courtlistener_mcp")
+
+
+class ToolLog(Middleware):
+    """One log line per tool call: name, time and outcome. Never the arguments or the results."""
+
+    async def on_call_tool(self, context, call_next):
+        tool = str(getattr(context.message, "name", "?"))[:80]
+        started = time.monotonic()
+        try:
+            result = await call_next(context)
+        except Exception as error:
+            status = jsonlog.http_status(error)
+            # CourtListener refusing a request (bad ID, bad filter) is the caller's problem: warn.
+            # Anything else (CourtListener down, a bug here) is an error.
+            refused = status is not None and 400 <= status < 500
+            log.log(logging.WARNING if refused else logging.ERROR,
+                    f"Tool {tool} {'refused by CourtListener' if refused else 'failed'}",
+                    exc_info=error, extra={"event": "mcp_tool", "tool": tool, "outcome": "refused" if refused else "failed",
+                                           "ms": round((time.monotonic() - started) * 1000)})
+            raise
+        log.info(f"Tool {tool} done", extra={"event": "mcp_tool", "tool": tool, "outcome": "ok",
+                                              "ms": round((time.monotonic() - started) * 1000)})
+        return result
 
 
 def create_server() -> FastMCP:
@@ -17,6 +46,7 @@ def create_server() -> FastMCP:
     settings = get_settings()
 
     mcp = FastMCP(name=settings.mcp_server_name)
+    mcp.add_middleware(ToolLog())
 
     # Create HTTP client with authentication
     client = httpx.AsyncClient(
@@ -277,6 +307,13 @@ def get_mcp() -> FastMCP:
     return _mcp
 
 
+def quiet_fastmcp_tool_errors() -> None:
+    """FastMCP logs every failed tool call at ERROR, even a 404 for a wrong ID. ToolLog already logs
+    each failure at the right level, so drop FastMCP's copy."""
+    logging.getLogger("fastmcp.server.server").addFilter(
+        lambda record: not record.getMessage().startswith("Error calling tool"))
+
+
 def run_http() -> None:
     """Serve over streamable HTTP at /<MCP_SECRET>/mcp (e.g. on Railway).
 
@@ -291,9 +328,15 @@ def run_http() -> None:
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", secret):
         sys.exit("MCP_SECRET must be set: at least 32 URL-safe characters (openssl rand -hex 32)")
 
+    # JSON lines on stdout that Railway can read; the secret and API token are masked if they appear.
+    jsonlog.setup(secrets=[secret, settings.courtlistener_api_token])
+    quiet_fastmcp_tool_errors()
+    jsonlog.startup(log, port=settings.port, api_token_set=bool(settings.courtlistener_api_token))
+
     # Stateless: no in-memory sessions, so restarts and sleeping lose nothing.
     app = get_mcp().http_app(path=f"/{secret}/mcp", stateless_http=True)
-    uvicorn.run(app, host=settings.host, port=settings.port, access_log=False, lifespan="on")
+    # log_config=None keeps uvicorn's own lines in the JSON format instead of plain stderr.
+    uvicorn.run(app, host=settings.host, port=settings.port, access_log=False, lifespan="on", log_config=None)
 
 
 def main() -> None:
